@@ -6,16 +6,16 @@ import { api, type Schemas } from '@/api/client';
 import { errorMessage, toApiError } from '@/api/errors';
 import { AppBar } from '@/components/app-bar';
 import { BookCover } from '@/components/book-cover';
+import { EmptyState } from '@/components/empty-state';
 import { Icon } from '@/components/icon';
 import { MonthBars } from '@/components/month-bars';
-import { ShareSheet } from '@/components/share-sheet';
 import { Skeleton } from '@/components/skeleton';
 import { useSnackbar } from '@/components/snackbar';
 import { FieldError } from '@/components/text-field';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useSession } from '@/auth/session';
-import { Colors, Fonts, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import { Chart, Colors, Fonts, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import {
   MONTHS,
   deriveYear,
@@ -38,19 +38,21 @@ type Loan = Schemas['Loan'];
 // books — and anything that was only trivia is gone: the ribbon, the genre donut, the activity
 // heatmap, the theme bars, the on-time meter and the tiles.
 //
-// The covers are the only colour on the page. That is deliberate: a palette per chart was what
-// made the old screen look like a dashboard rather than something about books.
+// The treatment is the app's own: an ink hero card, then one bordered white card per question,
+// which is what every other screen does. The flat version of this page read as a document in the
+// middle of an application, and the two greys and the five-step green ramp it invented were all
+// already in `constants/theme.ts` as proper tokens.
 
-// The design's own greys, neither of which is a palette token: the row hairline is lighter than
-// `border`, and faint text sits between `textSecondary` and `disabledText`.
-const HAIRLINE = '#ECEFE8';
-const FAINT = '#97A391';
-
-// Darkest first, so the commonest genre is the strongest mark.
-const RAMP = ['#163300', '#347821', '#6FA956', '#A9CF96', '#D3E6C8'];
+// IDENTITY hues from the chart system, in its fixed order, and the neutral tail. A genre is a
+// name, not a magnitude — the ramp this replaces put five different genres on one green gradient,
+// which `constants/theme.ts` says in as many words never to do.
+const PALETTE = Chart.genre;
 
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// On ink: a hairline and a track drawn in the accent at low opacity, so the hero needs no border.
+const ON_INK_LINE = 'rgba(159,232,112,0.22)';
 
 type Loaded = { overview: Overview; shelf: Shelf; loans: Loan[] };
 
@@ -81,7 +83,6 @@ export default function StatsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [month, setMonth] = useState(now.getUTCMonth());
-  const [sharing, setSharing] = useState(false);
   const [nudged, setNudged] = useState<string[]>([]);
 
   const load = useCallback(
@@ -169,9 +170,10 @@ export default function StatsScreen() {
             </>
           ) : (
             <>
-              <Skeleton width="60%" height={104} radius={Radius.card} />
-              <Skeleton width="100%" height={98} radius={Radius.card} />
-              <Skeleton width="100%" height={180} radius={Radius.card} />
+              {/* Shaped like the page it becomes: hero, then the month card, then one more. */}
+              <Skeleton width="100%" height={252} radius={Radius.card} />
+              <Skeleton width="100%" height={288} radius={Radius.card} />
+              <Skeleton width="100%" height={132} radius={Radius.card} />
             </>
           )}
         </View>
@@ -193,7 +195,111 @@ export default function StatsScreen() {
   // What is on the shelf and not read: the books that are neither finished nor in progress. The
   // API counts those three separately rather than serving "unread", so it is subtraction here.
   const unread = Math.max(0, data.overview.books - data.overview.booksRead - data.overview.booksReading);
-  const firstName = (user?.name ?? '').trim().split(/\s+/)[0] || 'My';
+  const empty = stats.count === 0;
+
+  // The five commonest genres keep their own hue; everything past that folds into one neutral
+  // "Other" rather than being dropped, so the legend accounts for every categorised book instead
+  // of trailing off after five.
+  const named = stats.genres.slice(0, PALETTE.length).map((entry, position) => ({
+    ...entry,
+    color: PALETTE[position]
+  }));
+  const tail = stats.genres.slice(PALETTE.length).reduce((total, entry) => total + entry.count, 0);
+  const slices = tail ? [...named, { genre: 'Other', count: tail, color: Chart.genreOther }] : named;
+
+  const yearRow = (
+    <View style={styles.headRow}>
+      <View style={styles.yearRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Previous year"
+          disabled={year <= firstYear}
+          onPress={() => setYear((current) => current - 1)}
+          style={({ pressed }) => [styles.step, (pressed || year <= firstYear) && styles.stepDim]}>
+          <Icon name="chevronLeft" color={Colors.text} size={20} />
+        </Pressable>
+        <ThemedText style={styles.yearValue}>{year}</ThemedText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Next year"
+          disabled={year >= thisYear}
+          onPress={() => setYear((current) => current + 1)}
+          style={({ pressed }) => [styles.step, (pressed || year >= thisYear) && styles.stepDim]}>
+          <Icon name="chevronRight" color={Colors.text} size={20} />
+        </Pressable>
+      </View>
+
+      {/* A card is made by picking the books that go on it, in Library. There is no "share my
+          year" button here any more: it made a card about a year from a screen about a year,
+          which is not the same thing as choosing what to put on one. */}
+    </View>
+  );
+
+  // Who has your books, and how much of the shelf is still ahead of you. Shown on an empty year
+  // too when there is anything in it — a year with nothing finished can still have four books out
+  // on loan, and that is the one thing on this page that is about today rather than the year.
+  const rightNow = (
+    <View style={[styles.card, styles.cardGap]}>
+      <ThemedText style={styles.cardTitle}>Right now</ThemedText>
+
+      {showing.length ? (
+        <View>
+          {showing.map((loan, position) => {
+            const status = loanStatus(loan, now);
+            const sent = nudged.includes(loan.id);
+            return (
+              <View key={loan.id} style={[styles.out, position > 0 && styles.rowDivided]}>
+                <View style={styles.avatar}>
+                  <ThemedText style={styles.avatarText}>{initials(loan.borrower?.name ?? '?')}</ThemedText>
+                </View>
+                <View style={styles.rowText}>
+                  {/* Two lines: with the Nudge button beside it, one line truncated the sentence
+                      at "Tunde Bakare has …", which names everything except the book. */}
+                  <ThemedText numberOfLines={2} style={styles.outTitle}>
+                    {`${loan.borrower?.name} has ${loan.book?.title}`}
+                  </ThemedText>
+                  <ThemedText style={[styles.outStatus, status.late && styles.outLate]}>{status.text}</ThemedText>
+                </View>
+                {status.late ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={sent ? 'Reminder sent' : `Nudge ${loan.borrower?.name}`}
+                    disabled={sent}
+                    onPress={() => nudge(loan)}
+                    style={({ pressed }) => [styles.nudge, sent && styles.nudgeSent, pressed && styles.pressed]}>
+                    <Icon name={sent ? 'check' : 'bell'} color={sent ? Colors.text : Colors.textOnDark} size={16} />
+                    <ThemedText style={[styles.nudgeLabel, sent && styles.nudgeLabelSent]}>
+                      {sent ? 'Sent' : 'Nudge'}
+                    </ThemedText>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      ) : (
+        <ThemedText style={styles.quiet}>Nothing is out on loan.</ThemedText>
+      )}
+
+      {data.overview.activeLoans > showing.length ? (
+        <Pressable accessibilityRole="button" onPress={() => router.push('/loans')} style={styles.allRow}>
+          <ThemedText style={styles.link}>{`See all ${data.overview.activeLoans} lent out`}</ThemedText>
+        </Pressable>
+      ) : null}
+
+      {unread > 0 ? (
+        <View style={styles.unread}>
+          <ThemedText style={styles.say}>
+            <ThemedText style={styles.sayFigure}>{unread}</ThemedText>
+            {` of your ${data.overview.books.toLocaleString('en-GB')} books are unread.`}
+          </ThemedText>
+          {paceLine(unread, stats.count) ? (
+            <ThemedText style={styles.sub}>{paceLine(unread, stats.count)}</ThemedText>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 
   return (
     <ThemedView style={styles.flex}>
@@ -205,219 +311,158 @@ export default function StatsScreen() {
         }>
         {error ? <FieldError message={error} /> : null}
 
-        <View style={styles.headRow}>
-          <View style={styles.yearRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Previous year"
-              disabled={year <= firstYear}
-              onPress={() => setYear((current) => current - 1)}
-              style={({ pressed }) => [styles.step, (pressed || year <= firstYear) && styles.stepDim]}>
-              <Icon name="chevronLeft" color={Colors.text} size={20} />
-            </Pressable>
-            <ThemedText style={styles.yearValue}>{year}</ThemedText>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Next year"
-              disabled={year >= thisYear}
-              onPress={() => setYear((current) => current + 1)}
-              style={({ pressed }) => [styles.step, (pressed || year >= thisYear) && styles.stepDim]}>
-              <Icon name="chevronRight" color={Colors.text} size={20} />
-            </Pressable>
-          </View>
+        {yearRow}
 
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setSharing(true)}
-            style={({ pressed }) => [styles.sharePill, pressed && styles.pressed]}>
-            <Icon name="share" color={Colors.text} size={19} />
-            <ThemedText style={styles.shareLabel}>Share</ThemedText>
-          </Pressable>
-        </View>
-
-        <ThemedText style={styles.label}>Books finished</ThemedText>
-        <View style={styles.bigRow}>
-          <ThemedText style={styles.bigNumber}>{stats.count}</ThemedText>
-          {goal ? <ThemedText style={styles.bigOf}>{`of ${goal}`}</ThemedText> : null}
-        </View>
-
-        {goal ? (
+        {empty ? (
           <>
-            <View style={styles.goalTrack}>
-              <View style={[styles.goalFill, { width: `${Math.min(100, (stats.count / goal) * 100)}%` }]} />
+            <View style={[styles.card, styles.cardGap, styles.emptyCard]}>
+              <EmptyState
+                seed={`no-books-${year}`}
+                title={year === thisYear ? `Nothing finished in ${year} yet` : `Nothing finished in ${year}`}
+                message={
+                  year === thisYear
+                    ? 'Mark a book as read and this page fills in: the months you read in, what you read, and a card you can share.'
+                    : 'Step forward a year, or mark an older book as read with the date you finished it.'
+                }
+                action={
+                  year === thisYear && !goal
+                    ? { label: 'Set a reading goal', onPress: () => router.push('/reading-goal') }
+                    : undefined
+                }
+              />
             </View>
-            {caption ? <ThemedText style={styles.caption}>{caption}</ThemedText> : null}
+            {showing.length || unread > 0 ? rightNow : null}
           </>
         ) : (
-          <Pressable accessibilityRole="button" onPress={() => router.push('/reading-goal')}>
-            <ThemedText style={[styles.link, styles.captionLink]}>Set a goal</ThemedText>
-          </Pressable>
-        )}
+          <>
+            {/* The hero, on ink. `Chart.onInk` and `Chart.onInkMuted` exist in the palette for
+                exactly this card and were orphaned while the page was flat. */}
+            <View style={[styles.hero, styles.cardGap]}>
+              <ThemedText style={styles.heroLabel}>Books finished</ThemedText>
+              <View style={styles.bigRow}>
+                <ThemedText style={styles.bigNumber}>{stats.count}</ThemedText>
+                {goal ? <ThemedText style={styles.bigOf}>{`of ${goal}`}</ThemedText> : null}
+              </View>
 
-        <View style={styles.trio}>
-          <View style={styles.trioCell}>
-            <ThemedText style={styles.trioValue}>{stats.pages.toLocaleString('en-GB')}</ThemedText>
-            <ThemedText style={styles.trioLabel}>pages</ThemedText>
-          </View>
-          <View style={styles.trioCell}>
-            <ThemedText style={styles.trioValue}>{stats.daysPerBook ?? '—'}</ThemedText>
-            <ThemedText style={styles.trioLabel}>days per book</ThemedText>
-          </View>
-          <View style={styles.trioCell}>
-            <ThemedText style={styles.trioValue}>{stats.pagesPerDay}</ThemedText>
-            <ThemedText style={styles.trioLabel}>pages a day</ThemedText>
-          </View>
-        </View>
-
-        <View style={styles.block}>
-          <View style={styles.blockHead}>
-            <ThemedText style={styles.blockTitle}>By month</ThemedText>
-            <ThemedText style={styles.selected}>
-              {`${MONTHS[openMonth]} · ${inMonth.length ? `${inMonth.length} book${inMonth.length === 1 ? '' : 's'}` : 'none'}`}
-            </ThemedText>
-          </View>
-
-          <MonthBars counts={stats.byMonth} selected={openMonth} lastMonth={stats.lastMonth} onSelect={setMonth} />
-
-          <View style={styles.list}>
-            {inMonth.length ? (
-              inMonth.map((book, position) => (
-                <View key={book.id} style={[styles.row, position > 0 && styles.rowDivided]}>
-                  <BookCover title={book.title} thumbnail={book.thumbnail} author={book.author} size={40} />
-                  <View style={styles.rowText}>
-                    <ThemedText numberOfLines={2} style={styles.rowTitle}>
-                      {book.title}
-                    </ThemedText>
-                    <ThemedText numberOfLines={1} style={styles.rowAuthor}>
-                      {book.author}
-                    </ThemedText>
+              {goal ? (
+                <>
+                  <View style={styles.goalTrack}>
+                    <View style={[styles.goalFill, { width: `${Math.min(100, (stats.count / goal) * 100)}%` }]} />
                   </View>
-                  {typeof book.days === 'number' ? (
-                    <ThemedText style={styles.rowDays}>{`${book.days} day${book.days === 1 ? '' : 's'}`}</ThemedText>
-                  ) : null}
+                  {caption ? <ThemedText style={styles.caption}>{caption}</ThemedText> : null}
+                </>
+              ) : (
+                <Pressable accessibilityRole="button" onPress={() => router.push('/reading-goal')}>
+                  <ThemedText style={styles.heroLink}>Set a goal</ThemedText>
+                </Pressable>
+              )}
+
+              <View style={styles.trio}>
+                <View style={styles.trioCell}>
+                  <ThemedText style={styles.trioValue}>{stats.pages.toLocaleString('en-GB')}</ThemedText>
+                  <ThemedText style={styles.trioLabel}>pages</ThemedText>
                 </View>
-              ))
-            ) : (
-              <ThemedText style={styles.empty}>{`Nothing finished in ${MONTHS[openMonth]}.`}</ThemedText>
-            )}
-          </View>
-        </View>
-
-        {genre ? (
-          <View style={styles.block}>
-            <ThemedText style={styles.blockTitle}>What you read</ThemedText>
-            <ThemedText style={styles.say}>
-              {genre.lead}
-              <ThemedText style={styles.sayFigure}>{genre.figure}</ThemedText>
-              {genre.tail}
-            </ThemedText>
-            <View style={styles.genreBar}>
-              {stats.genres.slice(0, RAMP.length).map((entry, position) => (
-                <View
-                  key={entry.genre}
-                  style={{ flexGrow: entry.count, flexShrink: 1, flexBasis: 0, borderRadius: 3, backgroundColor: RAMP[position] }}
-                />
-              ))}
-            </View>
-            <View style={styles.legend}>
-              {stats.genres.slice(0, RAMP.length).map((entry, position) => (
-                <View key={entry.genre} style={styles.legendItem}>
-                  <View style={[styles.swatch, { backgroundColor: RAMP[position] }]} />
-                  <ThemedText style={styles.legendText}>
-                    {`${entry.genre} `}
-                    <ThemedText style={styles.legendCount}>{entry.count}</ThemedText>
-                  </ThemedText>
+                <View style={styles.trioCell}>
+                  <ThemedText style={styles.trioValue}>{stats.daysPerBook ?? '—'}</ThemedText>
+                  <ThemedText style={styles.trioLabel}>days per book</ThemedText>
                 </View>
-              ))}
+                <View style={styles.trioCell}>
+                  <ThemedText style={styles.trioValue}>{stats.pagesPerDay}</ThemedText>
+                  <ThemedText style={styles.trioLabel}>pages a day</ThemedText>
+                </View>
+              </View>
             </View>
-          </View>
-        ) : null}
 
-        <View style={styles.block}>
-          <ThemedText style={styles.blockTitle}>Lending</ThemedText>
-          <ThemedText style={styles.say}>
-            {lending.lead}
-            <ThemedText style={styles.sayFigure}>{lending.figure}</ThemedText>
-            {lending.tail}
-          </ThemedText>
-        </View>
+            <View style={[styles.card, styles.cardGap]}>
+              <View style={styles.cardHead}>
+                <ThemedText style={styles.cardTitle}>By month</ThemedText>
+                <ThemedText style={styles.selected}>
+                  {`${MONTHS[openMonth]} · ${inMonth.length ? `${inMonth.length} book${inMonth.length === 1 ? '' : 's'}` : 'none'}`}
+                </ThemedText>
+              </View>
 
-        <View style={styles.rightNow}>
-          <ThemedText style={styles.blockTitle}>Right now</ThemedText>
+              <MonthBars counts={stats.byMonth} selected={openMonth} lastMonth={stats.lastMonth} onSelect={setMonth} />
 
-          {showing.length ? (
-            <View style={styles.nowList}>
-              {showing.map((loan, position) => {
-                const status = loanStatus(loan, now);
-                const sent = nudged.includes(loan.id);
-                return (
-                  <View key={loan.id} style={[styles.out, position > 0 && styles.rowDivided]}>
-                    <View style={styles.avatar}>
-                      <ThemedText style={styles.avatarText}>{initials(loan.borrower?.name ?? '?')}</ThemedText>
-                    </View>
-                    <View style={styles.rowText}>
-                      <ThemedText numberOfLines={1} style={styles.outTitle}>
-                        {`${loan.borrower?.name} has ${loan.book?.title}`}
-                      </ThemedText>
-                      <ThemedText style={[styles.outStatus, status.late && styles.outLate]}>{status.text}</ThemedText>
-                    </View>
-                    {status.late ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={sent ? 'Reminder sent' : `Nudge ${loan.borrower?.name}`}
-                        disabled={sent}
-                        onPress={() => nudge(loan)}
-                        style={({ pressed }) => [styles.nudge, sent && styles.nudgeSent, pressed && styles.pressed]}>
-                        <Icon name={sent ? 'check' : 'bell'} color={sent ? Colors.text : Colors.textOnDark} size={16} />
-                        <ThemedText style={[styles.nudgeLabel, sent && styles.nudgeLabelSent]}>
-                          {sent ? 'Sent' : 'Nudge'}
+              <View style={styles.list}>
+                {inMonth.length ? (
+                  inMonth.map((book, position) => (
+                    <View key={book.id} style={[styles.row, position > 0 && styles.rowDivided]}>
+                      <BookCover title={book.title} thumbnail={book.thumbnail} author={book.author} size={40} />
+                      <View style={styles.rowText}>
+                        <ThemedText numberOfLines={2} style={styles.rowTitle}>
+                          {book.title}
                         </ThemedText>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                );
-              })}
+                        <ThemedText numberOfLines={1} style={styles.rowAuthor}>
+                          {book.author}
+                        </ThemedText>
+                      </View>
+                      {typeof book.days === 'number' ? (
+                        <ThemedText style={styles.rowDays}>{`${book.days} day${book.days === 1 ? '' : 's'}`}</ThemedText>
+                      ) : null}
+                    </View>
+                  ))
+                ) : (
+                  <ThemedText style={styles.quiet}>{`Nothing finished in ${MONTHS[openMonth]}.`}</ThemedText>
+                )}
+              </View>
             </View>
-          ) : (
-            <ThemedText style={styles.empty}>Nothing is out on loan.</ThemedText>
-          )}
 
-          {data.overview.activeLoans > showing.length ? (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/loans')} style={styles.allRow}>
-              <ThemedText style={styles.link}>{`See all ${data.overview.activeLoans} lent out`}</ThemedText>
-            </Pressable>
-          ) : null}
+            {genre ? (
+              <View style={[styles.card, styles.cardGap]}>
+                <ThemedText style={styles.cardTitle}>What you read</ThemedText>
+                <ThemedText style={styles.say}>
+                  {genre.lead}
+                  <ThemedText style={styles.sayFigure}>{genre.figure}</ThemedText>
+                  {genre.tail}
+                </ThemedText>
+                <View style={styles.genreBar}>
+                  {slices.map((entry) => (
+                    <View
+                      key={entry.genre}
+                      // minWidth so the smallest genre stays a bar: by flex alone a count of one
+                      // beside a count of twenty came out narrower than its own corner radius and
+                      // rendered as a dot.
+                      style={[styles.slice, { flexGrow: entry.count, backgroundColor: entry.color }]}
+                    />
+                  ))}
+                </View>
+                <View style={styles.legend}>
+                  {slices.map((entry) => (
+                    <View key={entry.genre} style={styles.legendItem}>
+                      <View style={[styles.swatch, { backgroundColor: entry.color }]} />
+                      <ThemedText style={styles.legendText}>
+                        {`${entry.genre} `}
+                        <ThemedText style={styles.legendCount}>{entry.count}</ThemedText>
+                      </ThemedText>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
 
-          {unread > 0 ? (
-            <>
-              <ThemedText style={[styles.say, styles.unread]}>
-                <ThemedText style={styles.sayFigure}>{unread}</ThemedText>
-                {` of your ${data.overview.books.toLocaleString('en-GB')} books are unread.`}
+            <View style={[styles.card, styles.cardGap]}>
+              <ThemedText style={styles.cardTitle}>Lending</ThemedText>
+              <ThemedText style={styles.say}>
+                {lending.lead}
+                <ThemedText style={styles.sayFigure}>{lending.figure}</ThemedText>
+                {lending.tail}
               </ThemedText>
-              {paceLine(unread, stats.count) ? (
-                <ThemedText style={styles.sub}>{paceLine(unread, stats.count)}</ThemedText>
-              ) : null}
-            </>
-          ) : null}
-        </View>
+            </View>
+
+            {rightNow}
+          </>
+        )}
       </ScrollView>
 
-      <ShareSheet
-        visible={sharing}
-        onClose={() => setSharing(false)}
-        stats={stats}
-        handle="bookmack.com"
-        title={`${firstName}’s ${stats.year}`}
-      />
     </ThemedView>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  loading: { gap: Spacing.three, padding: Spacing.three },
+  loading: { gap: Spacing.three, padding: Spacing.three + 4 },
   content: {
-    paddingHorizontal: Spacing.three + 8,
+    paddingHorizontal: Spacing.three + 4,
     paddingTop: 2,
     paddingBottom: 128,
     width: '100%',
@@ -430,53 +475,54 @@ const styles = StyleSheet.create({
   step: { width: 40, height: 40, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center' },
   stepDim: { opacity: 0.25 },
   yearValue: { fontFamily: Fonts.bodyBold, fontSize: 15, lineHeight: 20, minWidth: 44, textAlign: 'center' },
-  sharePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    height: 40,
-    paddingLeft: 13,
-    paddingRight: 16,
-    borderRadius: Radius.pill,
-    backgroundColor: Colors.brandTint
+
+  // The app's card, as every other screen draws it.
+  card: {
+    padding: Spacing.three + 4,
+    borderRadius: Radius.card,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    backgroundColor: Colors.surface
   },
-  shareLabel: { fontFamily: Fonts.bodyBold, fontSize: 14, lineHeight: 18, color: Colors.text },
+  cardGap: { marginTop: Spacing.three },
+  emptyCard: { paddingVertical: Spacing.four },
+  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: Spacing.two },
+  // A title that reads as a title. These were 13px grey — the same as the hero's own eyebrow
+  // label — so nothing below the big number had any rank.
+  cardTitle: { fontFamily: Fonts.bodyBold, fontSize: 18, lineHeight: 24, color: Colors.text },
+  selected: { fontFamily: Fonts.bodyBold, fontSize: 14, lineHeight: 18, color: Colors.textSecondary },
 
-  label: { fontFamily: Fonts.bodySemiBold, fontSize: 13, lineHeight: 18, color: Colors.textSecondary, marginTop: 20 },
+  hero: {
+    padding: Spacing.three + 4,
+    paddingTop: Spacing.three + 2,
+    borderRadius: Radius.card,
+    backgroundColor: Colors.buttonPrimary
+  },
+  heroLabel: { fontFamily: Fonts.bodySemiBold, fontSize: 13, lineHeight: 18, color: Chart.onInkMuted },
   bigRow: { flexDirection: 'row', alignItems: 'baseline', gap: 10, marginTop: 2 },
-  bigNumber: { fontFamily: Fonts.display, fontSize: 104, lineHeight: 96, letterSpacing: -4, color: Colors.text },
-  bigOf: { fontFamily: Fonts.bodySemiBold, fontSize: 22, lineHeight: 28, color: Colors.textSecondary },
+  bigNumber: { fontFamily: Fonts.display, fontSize: 96, lineHeight: 92, letterSpacing: -4, color: Colors.accent },
+  bigOf: { fontFamily: Fonts.bodySemiBold, fontSize: 22, lineHeight: 28, color: Chart.onInkMuted },
+  goalTrack: { marginTop: 16, height: 6, borderRadius: 3, backgroundColor: ON_INK_LINE, overflow: 'hidden' },
+  goalFill: { height: '100%', borderRadius: 3, backgroundColor: Colors.accent },
+  caption: { fontFamily: Fonts.body, fontSize: 14.5, lineHeight: 21, color: Chart.onInk, marginTop: 12 },
+  // The brand green is unreadable on ink; on this card the accent is the link colour.
+  heroLink: { fontFamily: Fonts.bodyBold, fontSize: 14, lineHeight: 20, color: Colors.accent, marginTop: 14 },
 
-  goalTrack: { marginTop: 18, height: 6, borderRadius: 3, backgroundColor: Colors.border, overflow: 'hidden' },
-  goalFill: { height: '100%', borderRadius: 3, backgroundColor: Colors.text },
-  caption: { fontFamily: Fonts.body, fontSize: 14.5, lineHeight: 21, color: Colors.textSecondary, marginTop: 12 },
-  captionLink: { marginTop: 14 },
+  trio: { flexDirection: 'row', marginTop: 22, paddingTop: 18, borderTopWidth: 1, borderTopColor: ON_INK_LINE },
+  trioCell: { flex: 1 },
+  trioValue: { fontFamily: Fonts.heading, fontSize: 24, lineHeight: 30, letterSpacing: -0.5, color: Chart.onInk },
+  trioLabel: { fontFamily: Fonts.body, fontSize: 12.5, lineHeight: 18, color: Chart.onInkMuted },
+
   link: { fontFamily: Fonts.bodyBold, fontSize: 14, lineHeight: 20, color: Colors.brand },
 
-  trio: {
-    flexDirection: 'row',
-    marginTop: 26,
-    paddingTop: 18,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border
-  },
-  trioCell: { flex: 1 },
-  trioValue: { fontFamily: Fonts.heading, fontSize: 24, lineHeight: 30, letterSpacing: -0.5, color: Colors.text },
-  trioLabel: { fontFamily: Fonts.body, fontSize: 12.5, lineHeight: 18, color: Colors.textSecondary },
-
-  block: { marginTop: 42 },
-  blockHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
-  blockTitle: { fontFamily: Fonts.bodySemiBold, fontSize: 13, lineHeight: 18, color: Colors.textSecondary },
-  selected: { fontFamily: Fonts.bodyBold, fontSize: 14, lineHeight: 18, color: Colors.text },
-
-  list: { marginTop: 16, minHeight: 80 },
+  list: { marginTop: Spacing.two, minHeight: 72 },
   row: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingVertical: 10 },
-  rowDivided: { borderTopWidth: 1, borderTopColor: HAIRLINE },
+  rowDivided: { borderTopWidth: 1, borderTopColor: Colors.border },
   rowText: { flex: 1, minWidth: 0 },
   rowTitle: { fontFamily: Fonts.bodyBold, fontSize: 15, lineHeight: 19, color: Colors.text },
   rowAuthor: { fontFamily: Fonts.body, fontSize: 13, lineHeight: 18, color: Colors.textSecondary },
   rowDays: { fontFamily: Fonts.body, fontSize: 13, lineHeight: 18, color: Colors.textSecondary, paddingLeft: 10 },
-  empty: { fontFamily: Fonts.body, fontSize: 14, lineHeight: 20, color: FAINT, paddingVertical: 12 },
+  quiet: { fontFamily: Fonts.body, fontSize: 14, lineHeight: 20, color: Colors.disabledText, paddingVertical: 10 },
 
   say: {
     fontFamily: Fonts.heading,
@@ -484,18 +530,18 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     letterSpacing: -0.3,
     color: Colors.text,
-    marginTop: 8
+    marginTop: 10
   },
   sayFigure: { color: Colors.brand },
-  genreBar: { flexDirection: 'row', gap: 3, height: 10, marginTop: 16 },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 6, columnGap: 16, marginTop: 12 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  swatch: { width: 8, height: 8, borderRadius: 2 },
+
+  genreBar: { flexDirection: 'row', gap: 3, height: 14, marginTop: 18 },
+  slice: { flexShrink: 1, flexBasis: 0, minWidth: 12, borderRadius: 4 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, columnGap: 16, marginTop: 14 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  swatch: { width: 12, height: 12, borderRadius: 3 },
   legendText: { fontFamily: Fonts.body, fontSize: 13, lineHeight: 18, color: Colors.textSecondary },
   legendCount: { fontFamily: Fonts.bodyBold, color: Colors.text },
 
-  rightNow: { marginTop: 46, paddingTop: 24, borderTopWidth: 1, borderTopColor: Colors.border },
-  nowList: { marginTop: 6 },
   out: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
   avatar: {
     width: 40,
@@ -522,8 +568,8 @@ const styles = StyleSheet.create({
   nudgeSent: { backgroundColor: Colors.brandTint },
   nudgeLabel: { fontFamily: Fonts.bodyBold, fontSize: 13.5, lineHeight: 18, color: Colors.textOnDark },
   nudgeLabelSent: { color: Colors.text },
-  allRow: { height: 40, justifyContent: 'center', marginTop: 6 },
-  unread: { marginTop: 22 },
+  allRow: { height: 40, justifyContent: 'center' },
+  unread: { marginTop: 14, paddingTop: 16, borderTopWidth: 1, borderTopColor: Colors.border },
   sub: { fontFamily: Fonts.body, fontSize: 14.5, lineHeight: 21, color: Colors.textSecondary, marginTop: 6 },
 
   pressed: { opacity: 0.85 }
