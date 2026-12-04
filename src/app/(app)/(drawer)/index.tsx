@@ -15,7 +15,6 @@ import { Chip } from '@/components/chip';
 import { EmptyState } from '@/components/empty-state';
 import { usePendingRequests } from '@/components/pending-requests';
 import { ShareSheet } from '@/components/share-sheet';
-import { cardDataFromBooks } from '@/components/share-cards';
 import { ReadingList } from '@/components/reading-list';
 import { ReadingSheet } from '@/components/reading-sheet';
 import { useSnackbar } from '@/components/snackbar';
@@ -514,17 +513,20 @@ export default function LibraryScreen() {
         />
       ) : null}
 
-      {/* The same sheet Stats opens, with the Covers card alone: a set of books picked by hand is
-          not a year, so the Numbers card has nothing true to say about it. */}
+      {/* The only way to a card. Picking books is what makes one, so the gesture that picks them
+          is the gesture that offers it — the title is pre-filled and editable in the sheet. */}
       {sharing ? (
         <ShareSheet
           visible
           onClose={() => setSharing(null)}
-          stats={cardDataFromBooks(sharing, new Date().getFullYear())}
+          data={{
+            books: sharing,
+            count: sharing.length,
+            pages: sharing.reduce((total, book) => total + (book.pageCount ?? 0), 0)
+          }}
           handle="bookmack.com"
           heading={`Share ${sharing.length} books`}
           title={`${(user?.name ?? '').trim().split(/\s+/)[0] || 'My'}\u2019s picks`}
-          only={['Covers']}
         />
       ) : null}
     </ThemedView>

@@ -1,184 +1,160 @@
-import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { Image } from 'expo-image';
+import { useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { captureRef } from 'react-native-view-shot';
 
 import { BottomSheet } from '@/components/bottom-sheet';
 import { Icon } from '@/components/icon';
-import { CARDS, CARD_HEIGHT, CARD_WIDTH, type CardData } from '@/components/share-cards';
-import { useSnackbar } from '@/components/snackbar';
+import { SegmentedControl } from '@/components/segmented-control';
+import {
+  LOOKS,
+  POSTERS,
+  POSTER_HEIGHT,
+  POSTER_WIDTH,
+  largeCover,
+  type Look,
+  type PosterData
+} from '@/components/share-posters';
 import { FieldError } from '@/components/text-field';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Fonts, Radius, Spacing } from '@/constants/theme';
 
-// Two finished cards and one button. There is nothing to configure: you choose which card, and
-// that is the only decision — which is the point. The editor this replaces had four themes, two
-// sizes, two layouts and a source picker, and most of the combinations were worse than the first.
-const PREVIEW_WIDTH = 300;
-const PREVIEW_HEIGHT = Math.round((PREVIEW_WIDTH / CARD_WIDTH) * CARD_HEIGHT);
-const GAP = 14;
-const STRIDE = PREVIEW_WIDTH + GAP;
-const SCALE = PREVIEW_WIDTH / CARD_WIDTH;
+// Share a poster of the books you picked.
+//
+// From "BookMack share posters.html": the poster fills the sheet rather than floating in it,
+// three looks instead of one grid, the title renamed on the poster itself, and one bordered Share
+// button — Android's share sheet already offers Save to Photos, so a separate Save was doing the
+// same job twice.
+const GUTTER = Spacing.four;
 
 type ShareSheetProps = {
   visible: boolean;
   onClose: () => void;
-  stats: CardData;
+  data: PosterData;
   handle: string;
-  // Printed on the card itself: "Dare's 2026" from Stats, "Dare's picks" from Library.
+  /** Pre-filled and editable, on the poster. */
   title: string;
-  // The sheet's own heading. Defaults to the year, which is what Stats wants.
   heading?: string;
-  // Which cards to offer. Library offers Covers alone: the Numbers card is about a year, and a
-  // handful of books picked by hand is not one.
-  only?: readonly ('Covers' | 'Numbers')[];
 };
 
-export function ShareSheet({ visible, onClose, stats, handle, title, heading, only }: ShareSheetProps) {
-  const snackbar = useSnackbar();
+export function ShareSheet({ visible, onClose, data, handle, title, heading }: ShareSheetProps) {
   const shotRef = useRef<View>(null);
-  const [index, setIndex] = useState(0);
-  const [busy, setBusy] = useState<'save' | 'share' | null>(null);
+  const { width } = useWindowDimensions();
+  const [look, setLook] = useState<Look>('Gallery');
+  const [cardTitle, setCardTitle] = useState(title);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const cards = only ? CARDS.filter((card) => only.includes(card.name)) : CARDS;
-  const chosen = cards[index] ?? cards[0];
-  const cardProps = { stats, handle, title };
+  // Edge to edge, less the sheet's own gutters, at the poster's own 4:5.
+  const previewWidth = Math.max(0, width - GUTTER * 2);
+  const previewHeight = Math.round((previewWidth / POSTER_WIDTH) * POSTER_HEIGHT);
+  const scale = previewWidth / POSTER_WIDTH;
 
-  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.round(event.nativeEvent.contentOffset.x / STRIDE);
-    if (next !== index && next >= 0 && next < cards.length) setIndex(next);
-  };
+  const printed = cardTitle.trim() || title;
+  const Poster = POSTERS[look];
 
-  // Saving and sharing fail on the device rather than at the API, so their own messages are shown
-  // as they are: routed through a generic handler they all became "Something went wrong", which
-  // is what makes a real Save failure impossible to diagnose from a screenshot.
-  const localError = (err: unknown) => (err instanceof Error && err.message ? err.message : 'That did not work. Please try again.');
+  // Google Books hands back a thumbnail about 128px wide; a poster wants 600. Warming the large
+  // one here means the capture finds it in cache rather than drawing the small one and producing
+  // a soft image — the design calls this out as the thing that makes posters look cheap.
+  useMemo(() => {
+    const urls = data.books.map((book) => largeCover(book.thumbnail)).filter(Boolean) as string[];
+    if (urls.length) Image.prefetch(urls, { cachePolicy: 'disk' }).catch(() => {});
+  }, [data.books]);
 
-  const capture = async () => {
-    if (!shotRef.current) return null;
-    return captureRef(shotRef, { format: 'png', quality: 1, width: CARD_WIDTH, height: CARD_HEIGHT });
-  };
+  // Derived from `busy` rather than written by hand: the button fills over about 700ms while the
+  // image is prepared, so the wait reads as progress, and empties quickly when it is done.
+  const fillStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: withTiming(busy ? 1 : 0, { duration: busy ? 750 : 200 }) }]
+  }));
 
-  const save = async () => {
-    setBusy('save');
-    setError(null);
-    try {
-      // writeOnly: this only ever adds one picture. Asked at the moment of saving rather than on
-      // the way in, because a permission prompt before anyone has made anything gets denied.
-      const permission = await MediaLibrary.requestPermissionsAsync(true);
-      if (!permission.granted) throw new Error('BookMack needs permission to save to your photos.');
-      const uri = await capture();
-      if (!uri) throw new Error('The card could not be rendered.');
-      await MediaLibrary.saveToLibraryAsync(uri);
-      snackbar.show('Saved to your photos');
-    } catch (err) {
-      setError(localError(err));
-    } finally {
-      setBusy(null);
-    }
-  };
+  // Swipe the poster sideways to change look, as well as the control under it.
+  const index = LOOKS.indexOf(look);
+  const swipe = Gesture.Pan()
+    .activeOffsetX([-20, 20])
+    .failOffsetY([-24, 24])
+    .onEnd((event) => {
+      // Gesture callbacks run on the UI thread, so the React setter has to be hopped across.
+      if (Math.abs(event.translationX) < 40) return;
+      const next = event.translationX < 0 ? index + 1 : index - 1;
+      if (next >= 0 && next < LOOKS.length) runOnJS(setLook)(LOOKS[next]);
+    });
 
   const share = async () => {
-    setBusy('share');
+    setBusy(true);
     setError(null);
     try {
       if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing is not available on this device.');
-      const uri = await capture();
-      if (!uri) throw new Error('The card could not be rendered.');
-      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: `Share your ${stats.year}` });
+      if (!shotRef.current) throw new Error('The poster could not be rendered.');
+      const uri = await captureRef(shotRef, {
+        format: 'png',
+        quality: 1,
+        width: POSTER_WIDTH,
+        height: POSTER_HEIGHT
+      });
+      await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: 'Share your books' });
     } catch (err) {
-      setError(localError(err));
+      setError(err instanceof Error && err.message ? err.message : 'That did not work. Please try again.');
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
   return (
     <BottomSheet visible={visible} onClose={onClose}>
       <View style={styles.header}>
-        <ThemedText accessibilityRole="header" style={styles.title}>
-          {heading ?? `Share your ${stats.year}`}
+        <ThemedText accessibilityRole="header" style={styles.heading}>
+          {heading ?? `Share ${data.count} books`}
         </ThemedText>
         <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close}>
           <Icon name="close" color={Colors.text} size={22} />
         </Pressable>
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        snapToOffsets={cards.map((_, position) => position * STRIDE)}
-        snapToAlignment="start"
-        decelerationRate="fast"
-        onScroll={onScroll}
-        scrollEventThrottle={16}
-        contentContainerStyle={styles.carousel}>
-        {cards.map(({ name, Card }, position) => (
-          <View
-            key={name}
-            accessibilityLabel={`${name} card`}
-            style={[styles.preview, position !== index && styles.previewDim]}>
-            {/* The card is drawn at its real 1080×1350 and scaled down, so the preview and the
-                captured image are the same component rather than two that can drift apart. */}
-            <View style={styles.previewInner}>
-              <Card {...cardProps} />
-            </View>
+      <GestureDetector gesture={swipe}>
+        <View style={[styles.view, { width: previewWidth, height: previewHeight }]}>
+          {/* Drawn at its real 1080 x 1350 and scaled, so the preview and the captured image are
+              the same component rather than two that can drift apart. */}
+          <View style={{ width: POSTER_WIDTH, height: POSTER_HEIGHT, transform: [{ scale }], transformOrigin: 'top left' }}>
+            <Poster data={data} handle={handle} title={printed} onTitleChange={setCardTitle} />
           </View>
-        ))}
-      </ScrollView>
+        </View>
+      </GestureDetector>
 
-      {cards.length > 1 ? (
-        <>
-          <View style={styles.dots}>
-            {cards.map(({ name }, position) => (
-              <View key={name} style={[styles.dot, position === index && styles.dotOn]} />
-            ))}
-          </View>
-          <ThemedText style={styles.cardName}>{chosen.name}</ThemedText>
-        </>
-      ) : null}
+      <View style={styles.segment}>
+        <SegmentedControl
+          options={LOOKS.map((name) => ({ key: name, label: name }))}
+          value={look}
+          onChange={setLook}
+          accessibilityLabel="Poster look"
+        />
+      </View>
 
       {error ? <FieldError message={error} /> : null}
 
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
-          disabled={busy !== null}
-          onPress={save}
-          style={({ pressed }) => [styles.action, styles.actionSecondary, pressed && styles.pressed]}>
-          {busy === 'save' ? (
-            <ActivityIndicator color={Colors.text} />
-          ) : (
-            <>
-              <Icon name="save" color={Colors.text} size={20} />
-              <ThemedText style={styles.actionLabel}>Save</ThemedText>
-            </>
-          )}
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy !== null}
+          accessibilityLabel="Share this poster"
+          disabled={busy}
           onPress={share}
-          style={({ pressed }) => [styles.action, styles.actionPrimary, pressed && styles.pressed]}>
-          {busy === 'share' ? (
-            <ActivityIndicator color={Colors.textOnDark} />
-          ) : (
-            <>
-              <Icon name="share" color={Colors.textOnDark} size={20} />
-              <ThemedText style={[styles.actionLabel, styles.actionLabelOnDark]}>Share</ThemedText>
-            </>
-          )}
+          style={({ pressed }) => [styles.share, pressed && styles.pressed]}>
+          <Animated.View pointerEvents="none" style={[styles.fill, fillStyle]} />
+          <View style={styles.shareLabel}>
+            <Icon name="share" color={Colors.text} size={21} />
+            <ThemedText style={styles.shareText}>Share</ThemedText>
+          </View>
         </Pressable>
       </View>
 
-      {/* Mounted whenever the sheet is open, not only while saving. It used to mount on the busy
-          flag and captureRef ran in the same tick, before the view had been laid out — shotRef was
-          null and every Save failed. Off screen and inert, so it costs only a layout. */}
+      {/* Mounted whenever the sheet is open, not only while sharing: it used to mount on the busy
+          flag and captureRef ran in the same tick, before the view had been laid out, so shotRef
+          was null and every capture failed. Off screen and inert, so it costs only a layout. */}
       <View style={styles.offscreen} pointerEvents="none" collapsable={false}>
         <View ref={shotRef} collapsable={false}>
-          <chosen.Card {...cardProps} />
+          <Poster data={data} handle={handle} title={printed} />
         </View>
       </View>
     </BottomSheet>
@@ -190,44 +166,44 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: Spacing.four,
+    paddingLeft: GUTTER,
     paddingRight: Spacing.two,
-    paddingTop: Spacing.one
+    height: 56
   },
-  title: { fontFamily: Fonts.display, fontSize: 22, lineHeight: 28, letterSpacing: -0.3, color: Colors.text },
+  heading: { fontFamily: Fonts.display, fontSize: 22, lineHeight: 28, letterSpacing: -0.3, color: Colors.text },
   close: { width: 48, height: 48, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center' },
 
-  carousel: { gap: GAP, paddingHorizontal: 56, paddingTop: 14, paddingBottom: 18 },
-  preview: {
-    width: PREVIEW_WIDTH,
-    height: PREVIEW_HEIGHT,
-    borderRadius: 14,
+  view: {
+    alignSelf: 'center',
+    marginTop: Spacing.one,
+    borderRadius: 18,
     overflow: 'hidden',
-    backgroundColor: Colors.background
+    backgroundColor: Colors.background,
+    shadowColor: Colors.text,
+    shadowOpacity: 0.22,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 22 },
+    elevation: 12
   },
-  previewDim: { opacity: 0.55 },
-  previewInner: { width: CARD_WIDTH, height: CARD_HEIGHT, transform: [{ scale: SCALE }], transformOrigin: 'top left' },
 
-  dots: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 6, height: 16 },
-  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#D3DACD' },
-  dotOn: { width: 20, backgroundColor: Colors.text },
-  cardName: { textAlign: 'center', fontSize: 13, lineHeight: 20, color: Colors.textSecondary, marginTop: 6 },
+  segment: { paddingHorizontal: GUTTER, marginTop: 20 },
 
-  actions: { flexDirection: 'row', gap: 12, paddingHorizontal: Spacing.four, paddingTop: Spacing.three },
-  action: {
-    flex: 1,
-    height: 54,
+  actions: { paddingHorizontal: GUTTER, paddingTop: 18 },
+  // Bordered rather than filled: the fill is the progress, so the button cannot start full.
+  share: {
+    position: 'relative',
+    overflow: 'hidden',
+    height: 58,
     borderRadius: Radius.pill,
-    flexDirection: 'row',
+    borderWidth: 1.5,
+    borderColor: Colors.text,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9
+    justifyContent: 'center'
   },
-  actionPrimary: { backgroundColor: Colors.buttonPrimary },
-  actionSecondary: { backgroundColor: Colors.brandTint },
-  actionLabel: { fontFamily: Fonts.bodyBold, fontSize: 16, lineHeight: 20, color: Colors.text },
-  actionLabelOnDark: { color: Colors.textOnDark },
-  pressed: { opacity: 0.85 },
+  fill: { position: 'absolute', left: 0, top: 0, bottom: 0, right: 0, backgroundColor: Colors.accent, transformOrigin: 'left center' },
+  shareLabel: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  shareText: { fontFamily: Fonts.bodyBold, fontSize: 16.5, lineHeight: 22, color: Colors.text },
+  pressed: { transform: [{ scale: 0.985 }] },
 
   offscreen: { position: 'absolute', left: -4000, top: 0, opacity: 0 }
 });
