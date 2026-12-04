@@ -52,13 +52,24 @@ const titleSize = (text: string, max: number) => {
 };
 
 /**
- * Google Books serves a thumbnail at about 128px, which is soft on a poster that wants 600.
- * `zoom=3` asks the same endpoint for a larger one; anything else is left alone.
+ * The cover to draw, which is the one the rest of the app already draws.
+ *
+ * **This used to ask Google Books for `zoom=3`**, because the design wants covers about 600px
+ * wide and the thumbnail is about 128. Google answers a request for a size it does not hold with
+ * a grey "Image not available" plate — and answers it with HTTP 200 and a valid image, so nothing
+ * errors and nothing can be caught. Some books on a real shelf came back as that plate.
+ *
+ * Two things are safe and are kept: `edge=curl` adds a fake page-curl down the side of the
+ * thumbnail, which is cosmetic and never changes what is available, and http is upgraded so the
+ * image is not blocked outright. The size is left alone.
+ *
+ * Getting genuinely larger covers needs the available sizes established per book rather than
+ * assumed — the right place for that is the API, which already talks to Google Books when it
+ * catalogues one, not a string rewrite in the poster.
  */
 export const largeCover = (url: string | null) => {
   if (!url) return null;
-  if (!/books\.google|googleusercontent/.test(url)) return url;
-  return url.replace(/([?&])zoom=\d/, '$1zoom=3').replace(/^http:/, 'https:');
+  return url.replace(/([?&])edge=curl&?/, '$1').replace(/^http:/, 'https:');
 };
 
 // The design's feTurbulence tile, baked to a PNG so it needs no filter support at runtime.
