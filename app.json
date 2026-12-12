@@ -51,14 +51,6 @@
       ],
       "@react-native-community/datetimepicker",
       [
-        "expo-media-library",
-        {
-          "savePhotosPermission": "Allow BookMack to save your shelf posters to your photos.",
-          "isAccessMediaLocationEnabled": false,
-          "granularPermissions": []
-        }
-      ],
-      [
         "expo-notifications",
         {
           "icon": "./assets/images/notification-icon.png",
