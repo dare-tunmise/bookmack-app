@@ -59,6 +59,27 @@ export function describeActivity({ action, details }: Activity): ActivityEntry |
         text: `Reminded ${text(d.borrowerName, 'a borrower')} about ${quoted(d.title)}`,
         problem: false
       };
+    // A borrower answering a reminder from the one-tap links in it (bookmack-api's
+    // services/loanReplies.mjs). None of the three changes the loan, so none of these says it
+    // did — "already gave it back" in particular is a claim to check, not a return.
+    case 'LOAN_REPLY_RETURNING':
+      return {
+        icon: 'check',
+        text: `${text(d.borrowerName, 'A borrower')} says they will return ${quoted(d.title)}`,
+        problem: false
+      };
+    case 'LOAN_REPLY_EXTEND':
+      return {
+        icon: 'loans',
+        text: `${text(d.borrowerName, 'A borrower')} asked to keep ${quoted(d.title)} two more weeks`,
+        problem: false
+      };
+    case 'LOAN_REPLY_RETURNED':
+      return {
+        icon: 'bell',
+        text: `${text(d.borrowerName, 'A borrower')} says ${quoted(d.title)} is already back — check and mark it returned`,
+        problem: false
+      };
     case 'DUE_BOOK_REMINDER_SENT':
       return {
         icon: 'bell',
