@@ -365,6 +365,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/books/import/goodreads/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read a Goodreads export and say what importing it would do, without importing it */
+        post: operations["previewGoodreadsImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/import/goodreads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import a Goodreads export, as much of it as the plan has room for */
+        post: operations["importGoodreads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/books/facets": {
         parameters: {
             query?: never;
@@ -828,6 +862,23 @@ export interface paths {
         put?: never;
         /** Email the reminder to the borrower now */
         post: operations["sendLoanReminder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/loans/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer a due-date reminder from the link in it (no sign-in needed) */
+        post: operations["replyToLoan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1404,6 +1455,39 @@ export interface components {
             /** @description Books already in the collection or repeated in the batch */
             skipped: number;
         };
+        GoodreadsPreview: {
+            /** @description Rows in the file */
+            total: number;
+            /** @description Rows with both a title and an author */
+            readable: number;
+            newBooks: number;
+            alreadyOnShelf: number;
+            /** @description How many of the new ones this plan has room for */
+            fits: number;
+            /** @description How many would not fit */
+            overLimit: number;
+            plan: string;
+            /** @description Books this plan allows; null is unlimited */
+            limit: number | null;
+            used: number | null;
+            skipped: components["schemas"]["ImportSkippedRow"][];
+        };
+        ImportSkippedRow: {
+            line: number;
+            title: string | null;
+            reason: string;
+        };
+        GoodreadsImport: {
+            imported: number;
+            /** @description In the file and already on this shelf */
+            alreadyOnShelf: number;
+            /** @description New books the plan had no room for */
+            notImported: number;
+            plan: string;
+            limit: number | null;
+            used: number | null;
+            skipped: components["schemas"]["ImportSkippedRow"][];
+        };
         BookFacets: {
             categories: string[];
             authors: string[];
@@ -1703,6 +1787,8 @@ export interface components {
         Unsubscribed: {
             email: string;
             unsubscribed: boolean;
+            /** @enum {string} */
+            scope: "all" | "lender";
         };
         BillingSummary: {
             /** @enum {string} */
@@ -2713,6 +2799,72 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["BatchResult"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    previewGoodreadsImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The CSV from Goodreads: My Books, Import and export, Export Library */
+                    csv: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What the file holds and what would happen */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["GoodreadsPreview"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    importGoodreads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The CSV from Goodreads: My Books, Import and export, Export Library */
+                    csv: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What was imported, and what was not */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["GoodreadsImport"];
                     };
                 };
             };
@@ -3897,6 +4049,46 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    replyToLoan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The lender has been told */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            action: "returning" | "extend" | "returned";
+                            book: string;
+                            lender?: string;
+                            /** @description The same answer was already recorded today; the lender was not told twice */
+                            repeated?: boolean;
+                            /** @description The loan was marked returned before this answer arrived */
+                            alreadyClosed?: boolean;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

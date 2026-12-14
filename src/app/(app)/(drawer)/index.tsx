@@ -331,6 +331,9 @@ export default function LibraryScreen() {
       title="Your library is empty"
       message="Scan a barcode or snap a cover to add your first book"
       action={{ label: 'Add a book', onPress: openAdd }}
+      // Nobody scans three hundred barcodes to try something. If they already have a library
+      // somewhere else, this is the moment to say so.
+      secondary={{ label: 'Import from Goodreads', onPress: () => router.push('/import-goodreads') }}
     />
   );
 

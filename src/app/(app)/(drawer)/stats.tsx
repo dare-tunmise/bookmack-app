@@ -23,7 +23,6 @@ import {
   goalLine,
   initials,
   lendingLine,
-  paceLine,
   type YearStats
 } from '@/lib/year-stats';
 
@@ -42,11 +41,6 @@ type Loan = Schemas['Loan'];
 // which is what every other screen does. The flat version of this page read as a document in the
 // middle of an application, and the two greys and the five-step green ramp it invented were all
 // already in `constants/theme.ts` as proper tokens.
-
-// IDENTITY hues from the chart system, in its fixed order, and the neutral tail. A genre is a
-// name, not a magnitude — the ramp this replaces put five different genres on one green gradient,
-// which `constants/theme.ts` says in as many words never to do.
-const PALETTE = Chart.genre;
 
 const DAY_MS = 86_400_000;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -197,16 +191,6 @@ export default function StatsScreen() {
   const unread = Math.max(0, data.overview.books - data.overview.booksRead - data.overview.booksReading);
   const empty = stats.count === 0;
 
-  // The five commonest genres keep their own hue; everything past that folds into one neutral
-  // "Other" rather than being dropped, so the legend accounts for every categorised book instead
-  // of trailing off after five.
-  const named = stats.genres.slice(0, PALETTE.length).map((entry, position) => ({
-    ...entry,
-    color: PALETTE[position]
-  }));
-  const tail = stats.genres.slice(PALETTE.length).reduce((total, entry) => total + entry.count, 0);
-  const slices = tail ? [...named, { genre: 'Other', count: tail, color: Chart.genreOther }] : named;
-
   const yearRow = (
     <View style={styles.headRow}>
       <View style={styles.yearRow}>
@@ -293,9 +277,6 @@ export default function StatsScreen() {
             <ThemedText style={styles.sayFigure}>{unread}</ThemedText>
             {` of your ${data.overview.books.toLocaleString('en-GB')} books are unread.`}
           </ThemedText>
-          {paceLine(unread, stats.count) ? (
-            <ThemedText style={styles.sub}>{paceLine(unread, stats.count)}</ThemedText>
-          ) : null}
         </View>
       ) : null}
     </View>
@@ -407,42 +388,17 @@ export default function StatsScreen() {
               </View>
             </View>
 
-            {genre ? (
-              <View style={[styles.card, styles.cardGap]}>
-                <ThemedText style={styles.cardTitle}>What you read</ThemedText>
+            {/* One card for what the year was, in two sentences. The genre bar and its legend
+                were six colours and six labels saying what the first sentence already says. */}
+            <View style={[styles.card, styles.cardGap]}>
+              {genre ? (
                 <ThemedText style={styles.say}>
                   {genre.lead}
                   <ThemedText style={styles.sayFigure}>{genre.figure}</ThemedText>
                   {genre.tail}
                 </ThemedText>
-                <View style={styles.genreBar}>
-                  {slices.map((entry) => (
-                    <View
-                      key={entry.genre}
-                      // minWidth so the smallest genre stays a bar: by flex alone a count of one
-                      // beside a count of twenty came out narrower than its own corner radius and
-                      // rendered as a dot.
-                      style={[styles.slice, { flexGrow: entry.count, backgroundColor: entry.color }]}
-                    />
-                  ))}
-                </View>
-                <View style={styles.legend}>
-                  {slices.map((entry) => (
-                    <View key={entry.genre} style={styles.legendItem}>
-                      <View style={[styles.swatch, { backgroundColor: entry.color }]} />
-                      <ThemedText style={styles.legendText}>
-                        {`${entry.genre} `}
-                        <ThemedText style={styles.legendCount}>{entry.count}</ThemedText>
-                      </ThemedText>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-
-            <View style={[styles.card, styles.cardGap]}>
-              <ThemedText style={styles.cardTitle}>Lending</ThemedText>
-              <ThemedText style={styles.say}>
+              ) : null}
+              <ThemedText style={[styles.say, genre ? styles.sayNext : null]}>
                 {lending.lead}
                 <ThemedText style={styles.sayFigure}>{lending.figure}</ThemedText>
                 {lending.tail}
@@ -533,14 +489,8 @@ const styles = StyleSheet.create({
     marginTop: 10
   },
   sayFigure: { color: Colors.brand },
+  sayNext: { marginTop: 14 },
 
-  genreBar: { flexDirection: 'row', gap: 3, height: 14, marginTop: 18 },
-  slice: { flexShrink: 1, flexBasis: 0, minWidth: 12, borderRadius: 4 },
-  legend: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 8, columnGap: 16, marginTop: 14 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  swatch: { width: 12, height: 12, borderRadius: 3 },
-  legendText: { fontFamily: Fonts.body, fontSize: 13, lineHeight: 18, color: Colors.textSecondary },
-  legendCount: { fontFamily: Fonts.bodyBold, color: Colors.text },
 
   out: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12 },
   avatar: {
@@ -570,7 +520,6 @@ const styles = StyleSheet.create({
   nudgeLabelSent: { color: Colors.text },
   allRow: { height: 40, justifyContent: 'center' },
   unread: { marginTop: 14, paddingTop: 16, borderTopWidth: 1, borderTopColor: Colors.border },
-  sub: { fontFamily: Fonts.body, fontSize: 14.5, lineHeight: 21, color: Colors.textSecondary, marginTop: 6 },
 
   pressed: { opacity: 0.85 }
 });

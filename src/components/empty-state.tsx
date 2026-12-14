@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/button';
 import { ThemedText } from '@/components/themed-text';
@@ -12,10 +12,12 @@ type EmptyStateProps = {
   title: string;
   message: string;
   action?: { label: string; onPress: () => void };
+  /** A quieter second option under the button, for a genuine alternative rather than a detail. */
+  secondary?: { label: string; onPress: () => void };
 };
 
 // Empty state from the navigation design: illustration, title, one line of help, and a button.
-export function EmptyState({ seed, title, message, action }: EmptyStateProps) {
+export function EmptyState({ seed, title, message, action, secondary }: EmptyStateProps) {
   return (
     <View style={styles.container}>
       <Image
@@ -30,6 +32,13 @@ export function EmptyState({ seed, title, message, action }: EmptyStateProps) {
         {message}
       </ThemedText>
       {action ? <Button title={action.label} onPress={action.onPress} style={styles.button} /> : null}
+      {secondary ? (
+        <Pressable accessibilityRole="button" onPress={secondary.onPress} style={styles.secondary}>
+          <ThemedText type="smallBold" style={styles.secondaryLabel}>
+            {secondary.label}
+          </ThemedText>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -60,5 +69,7 @@ const styles = StyleSheet.create({
   },
   button: {
     marginTop: 8
-  }
+  },
+  secondary: { marginTop: 4, paddingVertical: 8 },
+  secondaryLabel: { color: Colors.brand }
 });

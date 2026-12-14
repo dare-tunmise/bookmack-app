@@ -21,6 +21,7 @@ export default function AppLayout() {
       <Stack.Screen name="cover-scan" options={{ title: 'Cover scan' }} />
       <Stack.Screen name="add-book" options={{ title: 'Add book' }} />
       <Stack.Screen name="search" options={{ title: 'Find a book' }} />
+      <Stack.Screen name="import-goodreads" options={{ title: 'Import from Goodreads' }} />
       <Stack.Screen name="reading-goal" options={{ title: 'Reading goal' }} />
       <Stack.Screen name="book-form" options={{ title: 'Add a book' }} />
       <Stack.Screen name="edit-book" options={{ title: 'Edit book' }} />

@@ -149,6 +149,14 @@ export default function AccountScreen() {
           />
         </SettingsSection>
 
+        <SettingsSection title="Your library">
+          <SettingsRow
+            icon="plus"
+            label="Import from Goodreads"
+            onPress={() => router.push('/import-goodreads')}
+          />
+        </SettingsSection>
+
         <SettingsSection title="Security">
           <SettingsRow icon="lock" label="Change password" onPress={() => router.push('/change-password')} />
           <SettingsRow icon="smartphone" label="Signed-in devices" onPress={() => router.push('/devices')} />
